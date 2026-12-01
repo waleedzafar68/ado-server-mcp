@@ -16,7 +16,7 @@ export function buildInstructions(config: ServerConfig, toolCount: number): stri
     '',
     'Safety:',
     '7. Only create, update, comment, vote, approve, complete, abandon, queue or deploy when the user explicitly asked for that change.',
-    '8. Completing or abandoning pull requests, approving or deploying releases, creating releases, queuing builds and writing wiki pages ask the user to confirm first. If a tool returns [confirmation_required] or [declined], tell the user and do not retry on your own.',
+    '8. Completing or abandoning pull requests, approving or deploying releases, creating releases, queuing builds and replacing existing wiki pages ask the user to confirm first. If a tool returns [confirmation_required] or [declined], tell the user and do not retry on your own.',
   ];
   if (config.readOnly) lines.push('9. This server is read-only: write tools are not available.');
   return lines.join('\n');

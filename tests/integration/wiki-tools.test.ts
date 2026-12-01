@@ -120,12 +120,12 @@ describe('wiki tools', () => {
     expect(harness.mock.requestsTo(/\/pages$/, 'PUT')).toHaveLength(0);
   });
 
-  it('loads the containing wiki before asking to create a new page', async () => {
-    const harness = await start({ env: { ADO_ALLOW_DESTRUCTIVE: 'false' }, elicit: (field) => (field === 'confirm' ? 'false' : undefined) });
-    await harness.call('create_or_update_wiki_page', { wiki: 'w1', path: '/Runbooks/New', content: '# New' });
-    expect(harness.elicitations[0]?.message).toMatch(/^Create wiki page "\/Runbooks\/New" in "DemoProject\.wiki" \("DemoProject"\) with 1 lines\./);
-    const requests = harness.mock.requests.filter((request) => /\/_apis\/wiki\/wikis/.test(request.path));
-    expect(requests.map((request) => request.method)).toEqual(['GET']);
-    expect(harness.mock.requestsTo(/\/pages$/, 'PUT')).toHaveLength(0);
+  it('creates a page without elicitation and blocks replacements on the same client', async () => {
+    const harness = await start({ env: { ADO_ALLOW_DESTRUCTIVE: 'false' } });
+    const args = { wiki: 'w1', path: '/Runbooks/New', content: '# New' };
+    expect((await harness.call('create_or_update_wiki_page', args)).json.created).toBe(true);
+    const replacement = await harness.call('create_or_update_wiki_page', { ...args, eTag: 'supplied-etag' });
+    expect(replacement.text).toMatch(/^\[confirmation_required\]/);
+    expect(harness.mock.requestsTo(/\/pages$/, 'PUT')).toHaveLength(1);
   });
 });

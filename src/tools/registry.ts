@@ -36,7 +36,7 @@ export interface ToolDefinition<S extends InputShape = InputShape> {
   title: string;
   description: string;
   readOnly: boolean;
-  destructive?: boolean;
+  destructive?: boolean | ((args: z.infer<z.ZodObject<S>>) => boolean);
   idempotent?: boolean;
   input: S;
   handler: (args: z.infer<z.ZodObject<S>>, env: ToolEnv) => Promise<unknown>;
@@ -73,7 +73,7 @@ export function registerTools(server: McpServer, tools: readonly AnyTool[], deps
         annotations: {
           title: tool.title,
           readOnlyHint: tool.readOnly,
-          destructiveHint: !tool.readOnly && (tool.destructive ?? false),
+          destructiveHint: !tool.readOnly && Boolean(tool.destructive),
           idempotentHint: tool.readOnly || (tool.idempotent ?? false),
           openWorldHint: true,
         },
@@ -196,7 +196,7 @@ export async function runTool(
         return fail('read_only', `${tool.name} changes Azure DevOps data, but this session is read-only (ADO_MCP_READ_ONLY or X-ADO-Read-Only).`);
       }
       const bridge = createBridge(server, extra, deps.config, redact);
-      const destructive = tool.destructive === true;
+      const destructive = typeof tool.destructive === 'function' ? tool.destructive(args) : tool.destructive === true;
       if (destructive && !ctx.allowDestructive && !bridge.supportsElicitation) {
         return fail(
           'confirmation_required',

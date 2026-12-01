@@ -130,7 +130,7 @@ const createOrUpdateWikiPage = defineTool({
   title: 'Create or update wiki page',
   description: 'Creates a wiki page, or replaces an existing page when you pass the eTag from get_wiki_page (this prevents overwriting someone else’s change).',
   readOnly: false,
-  destructive: true,
+  destructive: (args) => args.eTag !== undefined,
   idempotent: true,
   input: {
     ...scopeShape,
@@ -156,14 +156,9 @@ const createOrUpdateWikiPage = defineTool({
       });
       if (!existing.path) throw new AdoError('not_found', `Wiki page ${quoted(args.path)} was not found in ${quoted(wiki.name)}.`);
       path = existing.path;
+      const lines = args.content.split('\n').length;
+      await confirm(`Replace wiki page ${quoted(path)} in ${quoted(wiki.name)} (${quoted(scope.project)}) with ${lines} lines of new content.`);
     }
-
-    const lines = args.content.split('\n').length;
-    await confirm(
-      args.eTag
-        ? `Replace wiki page ${quoted(path)} in ${quoted(wiki.name)} (${quoted(scope.project)}) with ${lines} lines of new content.`
-        : `Create wiki page ${quoted(path)} in ${quoted(wiki.name)} (${quoted(scope.project)}) with ${lines} lines.`,
-    );
     try {
       const response = await client.request<ApiWikiPage>({
         ...targetOf(scope),
