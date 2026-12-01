@@ -69,6 +69,22 @@ describe('work item tools', () => {
     expect(json).toMatchObject({ project: 'DemoProject', team: 'DemoProject Team' });
     expect(harness.mock.requestsTo(/\/_apis\/wit\/wiql$/, 'POST').at(-1)?.path).toBe('/tfs/DemoCollection/DemoProject/DemoProject Team/_apis/wit/wiql');
   });
+  it.each([true, false])('reads descriptions up to 32,000 characters with asText=%s', async (asText) => {
+    h = await startHarness();
+    const description = 'x'.repeat(32_000);
+    const history = 'y'.repeat(4_000);
+    h.mock.on('GET', /\/_apis\/wit\/workitems\/(\d+)$/i, (_r, match) => ({
+      json: workItem(Number(match[1]), {
+        'System.Description': match[1] === '1' ? description : description + '!',
+        'System.History': history + '!',
+      }),
+    }));
+    const complete = await h.call('get_work_item', { id: 1, asText });
+    expect(complete.json.fields['System.Description']).toBe(description);
+    expect(complete.json.fields['System.History']).toBe(history + '… [truncated 1 chars]');
+    const clipped = await h.call('get_work_item', { id: 2, asText });
+    expect(clipped.json.fields['System.Description']).toBe(description + '… [truncated 1 chars]');
+  });
   it('gets a work item with HTML converted to text and optional field filter', async () => {
     const harness = await start();
     expect((await harness.call('get_work_item', { id: 5 })).json.fields['System.Description']).toBe('Fix login');

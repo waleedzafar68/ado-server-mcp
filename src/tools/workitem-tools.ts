@@ -17,6 +17,7 @@ const HTML_FIELDS = new Set([
   'Microsoft.VSTS.Common.AcceptanceCriteria', 'Microsoft.VSTS.TCM.SystemInfo',
 ]);
 const MAX_FIELD_CHARS = 4000;
+const MAX_DESCRIPTION_CHARS = 32_000;
 const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 const TEAM_MACROS = /@CurrentIteration\b|@TeamAreas\b/i;
 const NOISY_FIELDS = new Set(['System.Rev', 'System.ChangedDate', 'System.RevisedDate', 'System.AuthorizedDate', 'System.Watermark', 'System.AuthorizedAs', 'System.PersonId']);
@@ -45,7 +46,10 @@ export function formatField(name: string, value: unknown, asText: boolean): unkn
     const person = value as { displayName?: string; uniqueName?: string };
     return person.uniqueName ? `${person.displayName} <${person.uniqueName}>` : person.displayName;
   }
-  if (typeof value === 'string') return truncate(asText && HTML_FIELDS.has(name) ? htmlToText(value) : value, MAX_FIELD_CHARS);
+  if (typeof value === 'string') {
+    const limit = name === 'System.Description' ? MAX_DESCRIPTION_CHARS : MAX_FIELD_CHARS;
+    return truncate(asText && HTML_FIELDS.has(name) ? htmlToText(value) : value, limit);
+  }
   return value;
 }
 
