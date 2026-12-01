@@ -1,3 +1,4 @@
+import { BrowserApprovals } from './http/browser-approvals.js';
 import { randomBytes } from 'node:crypto';
 import type { FetchFn } from './ado/version-negotiator.js';
 import { VersionNegotiator } from './ado/version-negotiator.js';
@@ -24,6 +25,7 @@ export interface AppDeps {
   negotiator: VersionNegotiator;
   catalogCache: TtlCache<unknown>;
   fingerprintKey: Buffer;
+  approvals: BrowserApprovals;
   audit: AuditSink;
   timing: CallTiming;
   contextFor(headers?: HeaderBag): CallerContext;
@@ -37,6 +39,7 @@ export function createDeps(config: ServerConfig, fetchFn: FetchFn = fetch, audit
     negotiator: new VersionNegotiator(fetchFn, { timeoutMs: config.requestTimeoutMs, forceApiVersion: config.forceApiVersion }),
     catalogCache: new TtlCache<unknown>(300_000),
     fingerprintKey: randomBytes(32),
+    approvals: new BrowserApprovals(),
     audit: audit ?? (config.auditLog ? stderrAudit() : NO_AUDIT),
     timing: { ...DEFAULT_CALL_TIMING, clientTimeoutMs: config.clientTimeoutMs },
     contextFor: (headers) => stdioContext ?? buildCallerContext(headers ?? {}, config),

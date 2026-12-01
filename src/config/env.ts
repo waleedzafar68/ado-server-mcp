@@ -31,6 +31,7 @@ export interface ServerConfig {
   port: number;
   path: string;
   httpToken?: string;
+  approvalOrigin?: string;
   allowedOrigins: string[];
   toolsets: ReadonlySet<Toolset>;
   readOnly: boolean;
@@ -190,6 +191,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     if (!stdio.pat && !stdio.collectionPats) failures.push('ADO_PAT or ADO_COLLECTION_PATS is required in stdio mode.');
   }
 
+  const approvalOrigin = optional(env.ADO_MCP_APPROVAL_ORIGIN)?.replace(/\/+$/, '');
+  if (approvalOrigin) {
+    try {
+      const u = new URL(approvalOrigin);
+      if (transport !== 'http' || u.origin !== approvalOrigin || u.protocol !== 'https:') throw new Error();
+    } catch { failures.push('ADO_MCP_APPROVAL_ORIGIN requires HTTP transport and an HTTPS origin such as https://mcp.example.com.'); }
+  }
+
   if (failures.length > 0) throw new ConfigError(failures);
 
   return {
@@ -201,6 +210,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     port,
     path,
     httpToken,
+    approvalOrigin,
     allowedOrigins: list(env.ADO_MCP_ALLOWED_ORIGINS).map((origin) => origin.replace(/\/+$/, '').toLowerCase()),
     toolsets,
     readOnly: bool(env.ADO_MCP_READ_ONLY),

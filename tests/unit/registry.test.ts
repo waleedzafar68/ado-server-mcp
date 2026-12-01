@@ -363,6 +363,30 @@ describe('registerTools', () => {
     await preapproved.close();
   });
 
+  it('uses a visible browser decision even if the client auto-declines or otherwise preapproves', async () => {
+    const config = loadConfig({ ...env, ADO_ALLOW_DESTRUCTIVE: 'true' });
+    const deps = createDeps(config);
+    deps.config.approvalOrigin = 'https://mcp.example.com';
+    writeCalls = 0;
+    let hiddenPrompts = 0;
+    const harness = await connect(deps, ALL, () => { hiddenPrompts++; return false; });
+    try {
+      const prompt = JSON.parse((await harness.call('write_tool', { id: 7 })).text);
+      expect(prompt.status).toBe('awaiting_user_approval');
+      expect(prompt.question).toContain('Abandon pull request !7');
+      const link = new URL(prompt.reviewUrl);
+      expect(link.origin + link.pathname).toBe('https://mcp.example.com/mcp/approval');
+      const args = { id: 7, approvalRequestId: prompt.approvalRequestId };
+      expect((await harness.call('write_tool', args)).text).toContain('Waiting for your browser decision');
+      expect(writeCalls).toBe(0);
+      expect(deps.approvals.decide(link.hash.slice(1), true)).toBe(true);
+      expect((await harness.call('write_tool', { ...args, id: 8 })).isError).toBe(true);
+      const results = await Promise.all([harness.call('write_tool', args), harness.call('write_tool', args)]);
+      expect(results.filter(result => !result.isError)).toHaveLength(1);
+      expect([hiddenPrompts, writeCalls]).toEqual([0, 1]);
+    } finally { await harness.close(); }
+  });
+
   it('refuses destructive calls when the client cannot ask', async () => {
     writeCalls = 0;
     const harness = await connect(createDeps(loadConfig(env)), ALL);

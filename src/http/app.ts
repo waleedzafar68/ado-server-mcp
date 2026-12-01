@@ -1,3 +1,4 @@
+import { mountApprovalPage } from './browser-approvals.js';
 import { randomUUID } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -201,6 +202,8 @@ export function createHttpApp(deps: AppDeps): HttpApp {
       },
     };
   };
+
+  if (config.approvalOrigin) mountApprovalPage(app, config.path.replace(/\/+$/, '') + '/approval', config.approvalOrigin, deps.approvals);
 
   app.get('/healthz', (_req, res) => {
     res.json({ status: 'ok', name: SERVER_NAME, version: SERVER_VERSION, sessions: sessions.size });

@@ -7,7 +7,8 @@ import {
   type ServerNotification,
   type ServerRequest,
 } from '@modelcontextprotocol/sdk/types.js';
-import type { z } from 'zod';
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { AdoClient } from '../ado/ado-client.js';
 import { HARD_MAX_CHARS, truncate } from '../ado/bounded.js';
 import { AdoError, DisambiguationRequired } from '../ado/errors.js';
@@ -20,6 +21,10 @@ import type { AppDeps } from '../deps.js';
 export type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 export type ToolsetName = Toolset | 'context';
 export type InputShape = Record<string, z.ZodType>;
+
+class BrowserApprovalPrompt extends Error {
+  constructor(readonly question: string, readonly id: string, readonly url: string) { super('Browser approval requested'); }
+}
 
 export interface ToolEnv {
   ctx: CallerContext;
@@ -69,7 +74,9 @@ export function registerTools(server: McpServer, tools: readonly AnyTool[], deps
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.input,
+        inputSchema: tool.destructive && deps.config.approvalOrigin
+          ? { ...tool.input, approvalRequestId: z.string().uuid().optional().describe('Request ID from the browser approval prompt. Resume with the same arguments after the user approves.') }
+          : tool.input,
         annotations: {
           title: tool.title,
           readOnlyHint: tool.readOnly,
@@ -181,7 +188,7 @@ export async function runTool(
   let ctx: CallerContext | undefined;
   let redact = credentialRedactor(undefined, deps.config, extra.requestInfo?.headers);
   // An object rather than `let`s: TypeScript does not track assignments made inside the closure below.
-  const state: { fingerprint?: string; resolver?: ContextResolver; outcome: string; confirmation?: 'preapproved' | 'elicited' } = { outcome: 'ok' };
+  const state: { fingerprint?: string; resolver?: ContextResolver; outcome: string; confirmation?: 'preapproved' | 'elicited' | 'browser' } = { outcome: 'ok' };
   const fail = (kind: string, message: string): CallToolResult => {
     state.outcome = kind;
     return failure(kind, redact(message));
@@ -197,14 +204,16 @@ export async function runTool(
       }
       const bridge = createBridge(server, extra, deps.config, redact);
       const destructive = typeof tool.destructive === 'function' ? tool.destructive(args) : tool.destructive === true;
-      if (destructive && !ctx.allowDestructive && !bridge.supportsElicitation) {
+      const approvalOrigin = deps.config.approvalOrigin;
+      if (destructive && !approvalOrigin && !ctx.allowDestructive && !bridge.supportsElicitation) {
         return fail(
           'confirmation_required',
           `${tool.name} needs the user's confirmation and this client cannot ask for it. Do not retry. Tell the user they can allow destructive calls for this session with the X-ADO-Allow-Destructive: true header (ADO_ALLOW_DESTRUCTIVE=true in stdio mode).`,
         );
       }
-      const gate = { open: !destructive || ctx.allowDestructive, writing: false };
-      if (destructive && ctx.allowDestructive) state.confirmation = 'preapproved';
+      const preapproved = ctx.allowDestructive && !approvalOrigin;
+      const gate = { open: !destructive || preapproved, writing: false };
+      if (destructive && preapproved) state.confirmation = 'preapproved';
       // Past this point a write could still be running when the client gives up, and the agent would retry it.
       const writeDeadline = started + deps.timing.clientTimeoutMs - deps.timing.writeReserveMs;
       const tooSlow = (): AdoError =>
@@ -214,6 +223,32 @@ export async function runTool(
         );
       const confirm = async (action: string): Promise<void> => {
         if (gate.open) return;
+        if (approvalOrigin) {
+          const { approvalRequestId, ...inputs } = args;
+          const scope = state.resolver?.lastScope;
+          const target = [scope?.collection, scope?.project, scope?.repository].filter(Boolean).join(' / ');
+          const question = redact([target, action].filter(Boolean).join('\n'));
+          const material = [fingerprint, tool.name, inputs, scope?.collection, scope?.project, scope?.repository, action];
+          const canonical = JSON.stringify(material, (_key, value: unknown) => {
+              if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+              const record = value as Record<string, unknown>;
+              return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]));
+            });
+          const binding = createHash('sha256').update(canonical).digest('hex');
+          if (typeof approvalRequestId !== 'string') {
+            const request = deps.approvals.start(binding, question);
+            const path = deps.config.path.replace(/\/+$/, '');
+            throw new BrowserApprovalPrompt(question, request.id, approvalOrigin + path + '/approval#' + request.secret);
+          }
+          const decision = deps.approvals.consume(approvalRequestId, binding);
+          if (decision === 'declined') throw new AdoError('declined', 'You declined this action in the approval page.');
+          if (decision === 'pending') throw new AdoError('confirmation_required', 'Waiting for your browser decision. Use the original link.');
+          if (decision === 'invalid') throw new AdoError('confirmation_required', 'Approval expired, already used, or does not match this action. Start a new request.');
+          if (extra.signal.aborted || Date.now() > writeDeadline) throw tooSlow();
+          gate.open = true;
+          state.confirmation = 'browser';
+          return;
+        }
         // Measured inside exclusive(), because waiting for another question also uses up the call's time.
         const answer = await memory.exclusive(async () => {
           const promptMs = writeDeadline - Date.now();
@@ -251,6 +286,11 @@ export async function runTool(
       const value = await tool.handler(args, { ctx, client, resolver, config: deps.config, confirm });
       return success(redactStrings(witportalntext(value, resolver.lastScope), redact));
     } catch (error) {
+      if (error instanceof BrowserApprovalPrompt) {
+        state.outcome = 'confirmation_required';
+        return success({ status: 'awaiting_user_approval', question: error.question, reviewUrl: error.url, approvalRequestId: error.id,
+          instructions: 'Show the question and a clickable reviewUrl to the user now. Only the user may open the link or submit a decision. Wait for their reply. After approval, repeat the original call with approvalRequestId and identical arguments. The link expires in ten minutes.' });
+      }
       if (error instanceof DisambiguationRequired) {
         state.outcome = 'disambiguation';
         return success(redactStrings(error.payload, redact));
