@@ -119,7 +119,7 @@ describe('work item tools', () => {
     expect(request?.query.get('$top')).toBe('3');
   });
   it('creates a work item with a parent link', async () => {
-    const harness = await start();
+    const harness = await start({ env: { ADO_ALLOW_DESTRUCTIVE: 'false' } });
     const { json } = await harness.call('create_work_item', { project: 'DemoProject', type: 'Task', title: 'Write plan', parentId: 7, additionalFields: { 'Microsoft.VSTS.Common.Priority': 2 } });
     expect(json).toMatchObject({ created: true, id: 42 });
     const request = harness.mock.requestsTo(/\/_apis\/wit\/workitems\/\$Task$/i, 'POST').at(-1);
@@ -131,7 +131,7 @@ describe('work item tools', () => {
     ]);
   });
   it('updates with optimistic concurrency and refuses empty updates', async () => {
-    const harness = await start();
+    const harness = await start({ env: { ADO_ALLOW_DESTRUCTIVE: 'false' } });
     await harness.call('update_work_item', { id: 5, state: 'Closed', comment: 'Done', expectedRevision: 3 });
     expect(harness.mock.requestsTo(/\/_apis\/wit\/workitems\/5$/i, 'PATCH').at(-1)?.body).toEqual([
       { op: 'test', path: '/rev', value: 3 }, { op: 'add', path: '/fields/System.State', value: 'Closed' }, { op: 'add', path: '/fields/System.History', value: 'Done' },

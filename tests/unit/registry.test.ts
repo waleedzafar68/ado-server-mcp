@@ -299,13 +299,22 @@ describe('registerTools', () => {
     });
     expect((await harness.call('write_tool')).text).toMatch(/^\[declined\]/);
     answer = undefined;
-    expect((await harness.call('write_tool')).text).toMatch(/^\[declined\]/);
+    expect((await harness.call('write_tool')).text).toContain('[confirmation_required] The client cancelled the confirmation');
     expect(writeCalls).toBe(0);
     answer = true;
     expect((await harness.call('write_tool')).isError).toBe(false);
     expect(writeCalls).toBe(1);
     expect(questions[0]).toMatch(/^Abandon pull request !7 "Fix login" \(feature\/login → develop\)\.\n\nGo ahead\?/);
     await harness.close();
+  });
+
+  it('reports a failed confirmation request without blaming the user or writing', async () => {
+    writeCalls = 0;
+    const harness = await connect(createDeps(loadConfig(env)), ALL, () => { throw new Error('client error'); });
+    try {
+      expect((await harness.call('write_tool')).text).toContain('[confirmation_required] The client could not complete the confirmation request');
+      expect(writeCalls).toBe(0);
+    } finally { await harness.close(); }
   });
 
   it('blocks writes a destructive tool sends before confirming', async () => {

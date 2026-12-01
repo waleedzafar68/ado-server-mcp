@@ -26,7 +26,7 @@ export interface ToolEnv {
   client: AdoClient;
   resolver: ContextResolver;
   config: ServerConfig;
-  // Destructive tools call this once, after loading their target and before writing. It throws [declined] unless the user agrees.
+  // Destructive tools call this once, after loading their target and before writing. Only explicit acceptance opens the gate.
   confirm(action: string): Promise<void>;
 }
 
@@ -220,12 +220,15 @@ export async function runTool(
           if (promptMs < deps.timing.minPromptMs) return 'late' as const;
           const accepted = await bridge
             .confirm(`${action}\n\nGo ahead? This runs in Azure DevOps as ${memory.user ?? 'you'}.`, promptMs)
-            .catch(() => false);
+            .catch((error: unknown) => {
+              if (error instanceof AdoError) throw error;
+              throw new AdoError('confirmation_required', 'The client could not complete the confirmation request. Nothing was changed.');
+            });
           return accepted ? ('yes' as const) : ('no' as const);
         });
         if (answer === 'late') throw tooSlow();
-        if (extra.signal.aborted) throw new AdoError('declined', 'The client cancelled the call while the user was deciding; nothing was changed.');
-        if (answer === 'no') throw new AdoError('declined', `The user did not confirm: ${action} Nothing was changed.`);
+        if (extra.signal.aborted) throw new AdoError('confirmation_required', 'The client cancelled the call while the user was deciding; nothing was changed.');
+        if (answer === 'no') throw new AdoError('declined', `The client returned a negative confirmation for: ${action} Nothing was changed.`);
         gate.open = true;
         state.confirmation = 'elicited';
       };
@@ -301,8 +304,8 @@ export function createBridge(server: McpServer, extra: ToolExtra, config: Server
   const capabilities = server.server.getClientCapabilities();
   // Stateless HTTP cannot carry server-to-client requests, so elicitation and roots are off there.
   const interactive = !config.stateless;
-  const elicit = async (message: string, field: string, property: Record<string, unknown>, timeout = CHOICE_TIMEOUT_MS): Promise<unknown> => {
-    const result = await extra.sendRequest(
+  const requestForm = (message: string, field: string, property: Record<string, unknown>, timeout: number) =>
+    extra.sendRequest(
       {
         method: 'elicitation/create',
         params: {
@@ -317,6 +320,8 @@ export function createBridge(server: McpServer, extra: ToolExtra, config: Server
       ElicitResultSchema,
       { timeout, signal: extra.signal },
     );
+  const elicit = async (message: string, field: string, property: Record<string, unknown>) => {
+    const result = await requestForm(message, field, property, CHOICE_TIMEOUT_MS);
     return result.action === 'accept' ? result.content?.[field] : undefined;
   };
   return {
@@ -334,7 +339,11 @@ export function createBridge(server: McpServer, extra: ToolExtra, config: Server
       return typeof value === 'string' ? value : undefined;
     },
     async confirm(message, timeoutMs) {
-      return (await elicit(message, 'confirm', { type: 'boolean', title: 'Confirm', description: 'Tick to go ahead; leave unticked to cancel.' }, timeoutMs)) === true;
+      const result = await requestForm(message, 'confirm', { type: 'boolean', title: 'Confirm', description: 'Tick to go ahead; leave unticked to cancel.' }, timeoutMs);
+      if (result.action === 'decline') return false;
+      if (result.action === 'cancel') throw new AdoError('confirmation_required', 'The client cancelled the confirmation request. Nothing was changed.');
+      if (typeof result.content?.confirm !== 'boolean') throw new AdoError('confirmation_required', 'The client returned an incomplete confirmation. Nothing was changed.');
+      return result.content.confirm;
     },
     async listRootNames() {
       try {
